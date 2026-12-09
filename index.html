@@ -690,6 +690,33 @@
         font-size: 0.72rem;
     }
 
+    /* Aviso cuando la nube no responde (los dispositivos no se están sincronizando) */
+    .aviso-sin-nube {
+        position: fixed;
+        top: calc(8px + env(safe-area-inset-top, 0px));
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 7600;
+        width: max-content;
+        max-width: calc(100vw - 24px);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #fef2f2;
+        color: #991b1b;
+        border: 1px solid #fecaca;
+        border-radius: 12px;
+        padding: 8px 12px;
+        font-size: 0.78rem;
+        line-height: 1.35;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.12);
+        cursor: pointer;
+    }
+    .aviso-sin-nube .material-symbols-outlined {
+        font-size: 20px;
+        flex-shrink: 0;
+    }
+
     /* Aviso cuando se usa una copia de prueba (localhost) */
     .aviso-copia-prueba {
         position: fixed;
@@ -2685,7 +2712,7 @@
     /* =========================================================
        CONFIGURACIÓN: opciones, actualización e instalación
        ========================================================= */
-    const APP_VERSION = '2026.12.08.2122';   // el script de publicación pone aquí la versión real
+    const APP_VERSION = '2026.12.09.1718';   // el script de publicación pone aquí la versión real
     const URL_PUBLICADA = 'https://conectard.github.io/bosquejos/';
     let infoActualizacion = null;
     let eventoInstalacion = null;
@@ -2737,10 +2764,34 @@
         el('syncPendientes').innerText = pendientes;
         el('syncUltima').innerText = estadoSync.ultimaSync ? formatearFecha(estadoSync.ultimaSync) : '—';
         el('syncTotal').innerText = bosquejosData.length + qaData.length;
-        el('iconoSync').innerText = !online ? 'cloud_off' : (pendientes ? 'cloud_sync' : 'cloud_done');
+        const sinNube = online && !!estadoSync.error;
+        if (sinNube) el('syncConexion').innerText = 'Con internet, pero la nube NO responde';
+        el('iconoSync').innerText = (!online || sinNube) ? 'cloud_off' : (pendientes ? 'cloud_sync' : 'cloud_done');
         el('descSync').innerText = !online
             ? `Sin internet · ${pendientes} cambio(s) guardado(s) en el dispositivo`
-            : (pendientes ? `${pendientes} cambio(s) por subir a la nube` : 'Todo guardado en la nube');
+            : sinNube
+                ? `No se puede conectar con la nube · los cambios solo están en este dispositivo`
+                : (pendientes ? `${pendientes} cambio(s) por subir a la nube` : 'Todo guardado en la nube');
+        actualizarAvisoNube();
+    }
+
+    // Aviso fijo y visible cuando la nube no responde: así se sabe que los dispositivos NO se están sincronizando
+    function actualizarAvisoNube() {
+        let listo = false;
+        try { listo = inicioCompleto; } catch (e) {}
+        const mostrar = listo && !!estadoSync.error;
+        let aviso = document.getElementById('avisoSinNube');
+        if (!mostrar) { if (aviso) aviso.remove(); return; }
+        if (!aviso) {
+            aviso = document.createElement('div');
+            aviso.id = 'avisoSinNube';
+            aviso.className = 'aviso-sin-nube';
+            aviso.onclick = () => sincronizarAhora(true);
+            document.body.appendChild(aviso);
+        }
+        const pendientes = Object.keys(pendientesGuardar).length;
+        aviso.innerHTML = `<span class="material-symbols-outlined">cloud_off</span>
+            <span>${navigator.onLine ? 'La nube no responde' : 'Sin internet'}: lo que escribes se guarda <b>solo en este dispositivo</b>${pendientes ? ` (${pendientes} pendiente${pendientes > 1 ? 's' : ''})` : ''}. Toca para reintentar.</span>`;
     }
 
     function actualizarPanelInstalar() {
@@ -3158,8 +3209,15 @@
         sondeando = true;
         try {
             const resp = await fetch(`${SUPABASE_URL}/rest/v1/${SUPABASE_TABLA}?select=id,updated_at`, { headers: sbHeaders, cache: 'no-store' });
-            if (!resp.ok) return;
+            if (!resp.ok) throw new Error('Supabase ' + resp.status);
             const lista = await resp.json();
+            if (estadoSync.error) {
+                // La nube volvió: se sube lo pendiente y se descarga lo nuevo
+                estadoSync.error = null;
+                await sincronizarAhora(false);
+                mostrarAlerta('Conexión con la nube recuperada: sincronizado');
+                return;
+            }
             const remotos = new Set(lista.map(r => r.id));
             const cambiados = lista.filter(r => !mismaFecha(fechaConocida[r.id], r.updated_at) && !pendientesGuardar[r.id]).map(r => r.id);
 
@@ -3195,7 +3253,10 @@
                 refrescarListas();
             }
         } catch (err) {
-            // Sin conexión momentánea: se intentará en el siguiente ciclo
+            // La nube no respondió: se avisa en pantalla y se intentará en el siguiente ciclo
+            const habia = !!estadoSync.error;
+            estadoSync.error = String(err.message || err);
+            if (!habia) refrescarListas(); else actualizarAvisoNube();
         } finally {
             sondeando = false;
         }
@@ -3432,6 +3493,7 @@
         renderizarListaBosquejos();
         refrescarListas();
         inicioCompleto = true;
+        actualizarAvisoNube();
     }
     let inicioCompleto = false;
 
