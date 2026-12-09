@@ -67,6 +67,7 @@
 
     /* NITIDEZ DE TEXTO Y ELEMENTOS */
     html {
+        font-size: calc(16px * var(--escala-app, 1));
         -webkit-text-size-adjust: 100%;
         text-size-adjust: 100%;
         -webkit-font-smoothing: antialiased;
@@ -1643,7 +1644,7 @@
         /* Escala general un poco mayor: la tableta se lee a más distancia.
            El ajuste A+/A- de Configuración sigue funcionando encima de esto. */
         html {
-            font-size: 20px;
+            font-size: calc(20px * var(--escala-app, 1));
         }
 
         .view {
@@ -1743,11 +1744,11 @@
     @media (max-width: 600px) {
         /* Letra base un poco más grande en el celular (A+/A- de Configuración sigue funcionando encima) */
         html {
-            font-size: 18.5px;
+            font-size: calc(18.5px * var(--escala-app, 1));
         }
 
         .view {
-            padding: 18px 16px;
+            padding: 20px max(22px, env(safe-area-inset-right, 0px)) 20px max(22px, env(safe-area-inset-left, 0px));
         }
 
         /* Cabeceras de lista */
@@ -1982,13 +1983,13 @@
     }
     @media (min-width: 1100px) and (max-width: 1366px) and (pointer: coarse) {
         html {
-            font-size: 19.5px;
+            font-size: calc(19.5px * var(--escala-app, 1));
         }
     }
     /* Tabletas en horizontal cuyo navegador no reporta el toque como puntero principal */
     @media (min-width: 1100px) and (max-width: 1366px) and (any-pointer: coarse) and (hover: none) {
         html {
-            font-size: 19.5px;
+            font-size: calc(19.5px * var(--escala-app, 1));
         }
     }
 
@@ -2214,6 +2215,14 @@
                     <span class="material-symbols-outlined settings-chevron">expand_more</span>
                 </button>
                 <div class="settings-body">
+                    <div class="config-group">
+                        <span class="config-label">Toda la aplicación (menús, listas y textos)</span>
+                        <div class="config-controls-row">
+                            <button class="config-btn-action" onclick="cambiarTamanioFuente('app', -0.05)">A-</button>
+                            <span id="appSizeIndicator" style="font-weight: 600; font-size: 0.9rem;">100%</span>
+                            <button class="config-btn-action" onclick="cambiarTamanioFuente('app', 0.05)">A+</button>
+                        </div>
+                    </div>
                     <div class="config-group">
                         <span class="config-label">Discursos y Referencias</span>
                         <div class="config-controls-row">
@@ -2614,23 +2623,31 @@
     let fontSizeRefValue = 0.9;
     let fontSizeQAValue = 0.95;
 
+    let escalaAppValue = 1;
+    const redondear = (v) => Math.round(v * 100) / 100;
+
     function cambiarTamanioFuente(tipo, delta) {
         if (tipo === 'ref') {
-            fontSizeRefValue = Math.max(0.75, Math.min(1.4, fontSizeRefValue + delta));
+            fontSizeRefValue = redondear(Math.max(0.75, Math.min(2, fontSizeRefValue + delta)));
         } else if (tipo === 'qa') {
-            fontSizeQAValue = Math.max(0.75, Math.min(1.4, fontSizeQAValue + delta));
+            fontSizeQAValue = redondear(Math.max(0.75, Math.min(2, fontSizeQAValue + delta)));
+        } else if (tipo === 'app') {
+            escalaAppValue = redondear(Math.max(0.85, Math.min(1.5, escalaAppValue + delta)));
         }
         aplicarTamaniosFuente();
         try {
-            localStorage.setItem('bosquejos_tamanios', JSON.stringify({ ref: fontSizeRefValue, qa: fontSizeQAValue }));
+            localStorage.setItem('bosquejos_tamanios', JSON.stringify({ ref: fontSizeRefValue, qa: fontSizeQAValue, app: escalaAppValue }));
         } catch (e) {}
     }
 
     function aplicarTamaniosFuente() {
-        document.documentElement.style.setProperty('--font-size-ref', fontSizeRefValue + 'rem');
+        const raiz = document.documentElement.style;
+        raiz.setProperty('--font-size-ref', fontSizeRefValue + 'rem');
+        raiz.setProperty('--font-size-qa', fontSizeQAValue + 'rem');
+        raiz.setProperty('--escala-app', escalaAppValue);
         document.getElementById('refSizeIndicator').innerText = Math.round(fontSizeRefValue * 100) + '%';
-        document.documentElement.style.setProperty('--font-size-qa', fontSizeQAValue + 'rem');
         document.getElementById('qaSizeIndicator').innerText = Math.round(fontSizeQAValue * 100) + '%';
+        document.getElementById('appSizeIndicator').innerText = Math.round(escalaAppValue * 100) + '%';
     }
 
     // Recupera el tamaño de letra guardado en este dispositivo
@@ -2639,14 +2656,36 @@
         if (t && typeof t.ref === 'number' && typeof t.qa === 'number') {
             fontSizeRefValue = t.ref;
             fontSizeQAValue = t.qa;
+            if (typeof t.app === 'number') escalaAppValue = t.app;
             aplicarTamaniosFuente();
         }
     } catch (e) {}
 
+    /* MODO "SITIO PARA COMPUTADORAS" EN EL CELULAR
+       Si Chrome está en ese modo, dibuja la página a 980 px de ancho y la encoge para que quepa:
+       todo (letras y márgenes) se ve diminuto aunque se aumente el tamaño. Se compensa con zoom. */
+    function corregirModoEscritorio() {
+        document.documentElement.style.zoom = '';
+        const pantalla = screen.width || 0;          // ancho real de la pantalla en su orientación actual
+        const ancho = document.documentElement.clientWidth;
+        const esTactil = matchMedia('(pointer: coarse)').matches;
+        const encogida = esTactil && pantalla > 0 && pantalla <= 600 && ancho > pantalla * 1.4;
+        document.documentElement.style.zoom = encogida ? String(redondear(ancho / pantalla)) : '';
+        document.documentElement.classList.toggle('modo-escritorio-corregido', encogida);
+        return encogida;
+    }
+    if (corregirModoEscritorio()) {
+        setTimeout(() => {
+            if (typeof mostrarAlerta === 'function')
+                mostrarAlerta('Chrome está en «Sitio para computadoras». Desactívalo en el menú ⋮ para ver mejor la app.');
+        }, 2500);
+    }
+    window.addEventListener('resize', corregirModoEscritorio);
+
     /* =========================================================
        CONFIGURACIÓN: opciones, actualización e instalación
        ========================================================= */
-    const APP_VERSION = '2026.11.18.1721';   // el script de publicación pone aquí la versión real
+    const APP_VERSION = '2026.12.08.2122';   // el script de publicación pone aquí la versión real
     const URL_PUBLICADA = 'https://conectard.github.io/bosquejos/';
     let infoActualizacion = null;
     let eventoInstalacion = null;
